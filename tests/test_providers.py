@@ -20,15 +20,21 @@ def test_atp_uses_chat_completions():
     assert model.model_name == "claude-haiku-4-5"
 
 
-def test_atp_ui_discovers_models_without_network():
+def test_atp_gemini_uses_native_transport():
+    model = create_chat_model("ATP", "test-only", "gemini-4-neon")
+    assert model.model == "gemini-4-neon"
+    assert model.base_url == "https://api.atptoken.ai"
+    assert model.vertexai is False
+    assert model.timeout == 300
+    assert model.max_output_tokens == 4096
+
+
+def test_atp_ui_uses_fixed_model_without_network():
+    from config import ATP_MODEL
     from pathlib import Path
     from streamlit.testing.v1 import AppTest
-    with patch("ui.agent_page.get_api_key", return_value="test-only"), patch(
-        "ui.agent_page.list_atp_models", return_value=["claude-haiku-4-5", "gpt-5.4"]
-    ):
-        app = AppTest.from_file(Path(__file__).resolve().parents[1] / "app.py").run()
-        assert next(b for b in app.button if b.label == "送出").disabled
-        next(b for b in app.button if b.label == "查詢／更新 ATP 模型").click().run()
+    with patch("ui.agent_page.get_api_key", return_value="test-only"):
+        app = AppTest.from_file(Path(__file__).resolve().parents[1] / "app.py").run(timeout=30)
         assert not app.exception
-        assert next(s for s in app.selectbox if s.label == "ATP 模型").value == "claude-haiku-4-5"
-        assert not next(b for b in app.button if b.label == "送出").disabled
+        assert any(ATP_MODEL in caption.value for caption in app.caption)
+        assert not any(s.label in ("ATP 模型", "LLM 供應商") for s in app.selectbox)

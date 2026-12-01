@@ -41,6 +41,12 @@ def train_model(df, target, model_name="Random Forest", params=None,
     if not 0.1 <= test_size <= 0.4:
         raise ValueError("測試集比例必須介於 0.1 與 0.4。")
     params = resolve_params(model_name, params)
+    drop_cols = list(drop_cols or [])
+    categorical_cols = list(categorical_cols or [])
+    if "UDI" in df.columns and target != "UDI":
+        if "UDI" not in drop_cols:
+            drop_cols.append("UDI")
+        categorical_cols = [col for col in categorical_cols if col != "UDI"]
     X, y, preprocessor = prepare_data(df, target, drop_cols, categorical_cols)
     try:
         X_train, X_test, y_train, y_test = train_test_split(

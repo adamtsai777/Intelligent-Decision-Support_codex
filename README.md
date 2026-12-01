@@ -31,8 +31,14 @@ ATP 同樣支援 Streamlit secrets，secrets 中同名金鑰優先於環境變�
 
 ### 分析操作
 
-1. 在機器學習分頁上傳 CSV；目標須包含 `0/1` 或 `yes/no`，不可缺值。
-2. 選擇目標、排除欄位、類別特徵、演算法及預設／手動超參數模式。
+XGBoost 支援同一組八項候選值的 6,561 組批次訓練：n_estimators=[100,200,300]、max_depth=[3,5,7]、learning_rate=[0.01,0.05,0.1]、subsample=[0.8,0.9,1.0]、colsample_bytree=[0.7,0.8,1.0]、min_child_weight=[1,3,5]、reg_alpha=[0,0.1,1]、reg_lambda=[1,5,10]。結果與 CSV 依 F1 由大到小排序。
+
+LightGBM 支援 2,187 組批次訓練：n_estimators=[100,300,500]、learning_rate=[0.01,0.05,0.1]、num_leaves=[15,31,63]、max_depth=[5,10,-1]、min_child_samples=[10,20,30]、feature_fraction=[0.7,0.8,1.0]、bagging_fraction=[0.7,0.8,1.0]。feature_fraction 對應 colsample_bytree，bagging_fraction 對應 subsample，並啟用 subsample_freq=1。其餘超參數使用專案預設。批次結果與 CSV 皆依 F1 由大到小排序。
+
+隨機森林可按「執行全部 243 種組合」，以迴圈交叉執行 n_estimators=[100,300,500]、max_depth=[5,10,30]、min_samples_split=[2,5,10]、min_samples_leaf=[1,2,4]、max_features=[sqrt,log2,None]。其中 None 代表每次分裂考慮全部特徵。每組沿用目前資料設定與相同分層切分（seed=42），顯示進度，完成後可下載含評估指標與混淆矩陣的 CSV。此結果是固定測試集上的探索比較，選定參數後應另用獨立資料驗證。
+
+1. 將 CSV 放在專案的 `data/ai4i2020.csv`，開啟機器學習分頁會自動讀取，無需上傳。固定目標欄位為 `Machine failure`，須包含 `0/1` 或 `yes/no`，不可缺值。缺少此欄位時停止訓練設定。資料檔不納入 Git。
+2. 介面固定排除 `UDI、TWF、HDF、PWF、OSF、RNF`，固定將 `Product ID`、`Type` 指定為類別特徵（資料中不存在的指定欄位會顯示提示）；選擇演算法及預設／手動超參數模式。單次及批次訓練沿用相同欄位設定。共用訓練流程也會自動排除唯一識別欄位 UDI，包含 Agent 訓練。
 3. 訓練後查看 ROC-AUC、Accuracy、Precision、Recall、F1 與混淆矩陣。指標中的正類別為 1。
 4. 按「計算 SHAP」，選擇樣本，下載重要性／單筆 SHAP CSV、Waterfall PNG 或評估 JSON。
 5. 到 Agent 分頁要求解讀目前模型，或要求「使用 LightGBM，目標為 target，n_estimators 設為 300，訓練後解釋重要特徵」。

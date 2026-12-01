@@ -1,16 +1,38 @@
 from hashlib import sha256
 from io import BytesIO
+from math import prod
+from pathlib import Path
 import json
 import pandas as pd
 import streamlit as st
 from ml.models import MODEL_PARAMS, resolve_params
 from ml.training import train_model
+from ml.grid_search import RF_GRID, LGBM_GRID, XGB_GRID, run_rf_grid, run_lgbm_grid, run_xgb_grid
 from ml.explainability import explain_model, waterfall_png
 from state import set_dataset
 
 
+FIXED_TARGET = "Machine failure"
+PROJECT_DATASET = Path(__file__).resolve().parents[1] / "data" / "ai4i2020.csv"
+FIXED_DROP_COLS = ["UDI", "TWF", "HDF", "PWF", "OSF", "RNF"]
+FIXED_CATEGORICAL_COLS = ["Product ID", "Type"]
+BEST_LGBM_PARAMS = {
+    "n_estimators": 500, "learning_rate": 0.1, "num_leaves": 63,
+    "max_depth": 10, "min_child_samples": 10,
+    "feature_fraction": 1.0, "bagging_fraction": 1.0,
+}
+BEST_LGBM_REPORTED_METRICS = {
+    "ROC-AUC": 0.9708, "Accuracy": 0.9905, "Precision": 0.9455,
+    "Recall": 0.7647, "F1": 0.8455,
+}
+
+
 def parameter_inputs(model_name):
-    manual = st.radio("超參數模式", ["預設參數", "手動調參"], horizontal=True)
+    modes = ["最佳參數", "預設參數", "手動調參"] if model_name == "LightGBM" else ["預設參數", "手動調參"]
+    manual = st.radio("超參數模式", modes, horizontal=True, key=f"parameter_mode_{model_name}")
+    if manual == "最佳參數":
+        st.json(BEST_LGBM_PARAMS)
+        return resolve_params(model_name, BEST_LGBM_PARAMS)
     if manual == "預設參數":
         params = resolve_params(model_name)
         with st.expander("查看預設超參數"):
@@ -18,16 +40,22 @@ def parameter_inputs(model_name):
         return params
     params = {}
     columns = st.columns(3)
-    for idx, (name, spec) in enumerate(MODEL_PARAMS[model_name].items()):
+    specs = MODEL_PARAMS[model_name]
+    if model_name == "LightGBM":
+        fields = ["n_estimators", "learning_rate", "num_leaves", "max_depth",
+                  "min_child_samples", "feature_fraction", "bagging_fraction"]
+        aliases = {"feature_fraction": "colsample_bytree", "bagging_fraction": "subsample"}
+        specs = {name: specs[aliases.get(name, name)] for name in fields}
+    for idx, (name, spec) in enumerate(specs.items()):
         kind, default, *limits = spec
         key = f"param_{model_name}_{name}"
         label = name
         if name == "max_depth" and model_name != "XGBoost":
-            label += "（0 = 不限制）"
+            label += "（-1 或 0 = 不限制）" if model_name == "LightGBM" else "（0 = 不限制）"
         with columns[idx % 3]:
             if kind == "select":
                 params[name] = st.selectbox(label, limits[0], key=key,
-                                           format_func=lambda x: "全部特徵" if x is None else x)
+                                           format_func=lambda x: "全部特徵" if x is None else str(x))
             else:
                 params[name] = st.number_input(
                     label, min_value=limits[0], max_value=limits[1], value=default,
@@ -41,6 +69,8 @@ def render_results(workspace):
     result = workspace.result
     if result is None:
         return
+    if "UDI" in result.X_test.columns:
+        st.warning("此為仍包含 UDI 的舊模型結果，請重新訓練以排除 UDI，並重新計算 SHAP。")
     st.divider()
     st.subheader(f"最近一次訓練結果：{result.model_name}")
     st.caption(f"目標：{result.target}｜訓練 {result.train_rows} 筆｜測試 {len(result.X_test)} 筆｜正類別：1")
@@ -87,44 +117,33 @@ def render_results(workspace):
 
 def render_ml_page():
     workspace = st.session_state.workspace
-    upload = st.file_uploader("上傳資料集 CSV", type=["csv"], key="dataset_upload")
-    if upload is not None:
-        content = upload.getvalue()
-        fingerprint = sha256(content).hexdigest()
-        if fingerprint != workspace.dataset_id:
-            try:
-                df = pd.read_csv(BytesIO(content))
-                if df.empty or len(df.columns) < 2:
-                    raise ValueError("CSV 至少需要一筆資料、目標欄位與一個特徵。")
-                set_dataset(st.session_state, df, fingerprint, upload.name)
-            except Exception as error:
-                st.error(f"CSV 讀取失敗：{error}")
-                st.info("新檔案未載入；先前資料與結果保留。請重新上傳有效 CSV。")
-                return
+    if workspace.dataset is None and PROJECT_DATASET.is_file():
+        try:
+            content = PROJECT_DATASET.read_bytes()
+            df = pd.read_csv(BytesIO(content))
+            if df.empty or len(df.columns) < 2 or FIXED_TARGET not in df.columns:
+                raise ValueError(f"專案資料集須包含 {FIXED_TARGET} 與至少一個特徵，且不可為空。")
+            set_dataset(st.session_state, df, sha256(content).hexdigest(), "專案資料集：data/ai4i2020.csv")
+        except Exception as error:
+            st.error(f"專案資料集讀取失敗：{error}")
     if workspace.dataset is None:
-        st.info("請上傳 CSV 開始分析；目標欄位須為 0/1 或 yes/no。")
+        st.info("請將資料集放在專案的 data/ai4i2020.csv，然後重新整理頁面以自動載入。")
         return
     df = workspace.dataset
     st.caption(f"目前資料：{workspace.dataset_name}｜{len(df)} 筆 × {len(df.columns)} 欄；更換資料會清除舊模型與對話。")
-    st.dataframe(df.head(10), hide_index=True)
-    prefix = workspace.dataset_id
-    target = st.selectbox("目標欄位", df.columns.tolist(), key=f"target_{prefix}")
-    features = [col for col in df if col != target]
-    drop_cols = st.multiselect("不使用的欄位", features, key=f"drop_{prefix}_{target}")
-    cat_cols = st.multiselect("指定為類別的特徵（文字欄位會自動辨識）",
-                              [col for col in features if col not in drop_cols],
-                              key=f"cat_{prefix}_{target}_{tuple(drop_cols)}")
-    model_name = st.selectbox("演算法", list(MODEL_PARAMS))
-    params = parameter_inputs(model_name)
-    test_size = st.slider("測試集比例", 0.1, 0.4, 0.2, 0.05)
-    workspace.selection = {"target": target, "drop_cols": drop_cols,
-                           "categorical_cols": cat_cols, "test_size": test_size,
-                           "model_name": model_name, "params": params}
-    if st.button("開始模型訓練", type="primary"):
-        try:
-            with st.spinner(f"正在訓練 {model_name}…"), workspace.lock:
-                workspace.result = train_model(df, target, model_name, params, drop_cols, cat_cols, test_size)
-            st.success("模型訓練完成，可切換至 Agent 解讀結果。")
-        except Exception as error:
-            st.error(f"訓練失敗：{error}")
-    render_results(workspace)
+    st.subheader("DataSet 前 100 筆資訊")
+    st.dataframe(df.head(100), hide_index=True)
+    st.subheader("最佳模型與參數組合")
+    st.caption("目前指定的最佳模型：LightGBM")
+    st.dataframe(pd.DataFrame([{"模型": "LightGBM", **BEST_LGBM_PARAMS}]), hide_index=True)
+    st.caption("最佳組合評估指標（使用者提供的結果截圖）")
+    for col, (name, value) in zip(st.columns(5), BEST_LGBM_REPORTED_METRICS.items()):
+        col.metric(name, f"{value:.4f}")
+    st.info("可切換至「任務二」，點擊「輸出SHAP值」查看 Waterfall 與 SHAP 值。")
+    workspace.selection = {
+        "target": FIXED_TARGET,
+        "drop_cols": [col for col in FIXED_DROP_COLS if col in df.columns],
+        "categorical_cols": [col for col in FIXED_CATEGORICAL_COLS if col in df.columns],
+        "test_size": 0.2, "model_name": "LightGBM",
+        "params": resolve_params("LightGBM", BEST_LGBM_PARAMS),
+    }

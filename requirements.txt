@@ -8,8 +8,9 @@ lightgbm==4.7.0
 xgboost==3.4.1
 shap==0.50.0
 langchain==1.4.0
-langchain-core==1.6.5
+langchain-core==1.8.5
 langchain-openai==1.6.6
 openai==2.54.0
 httpx==0.28.1
 langchain-mistralai==1.1.6
+langchain-google-genai==4.5.3

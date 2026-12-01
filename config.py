@@ -4,7 +4,7 @@ from dotenv import load_dotenv
 load_dotenv()
 MISTRAL_MODEL = os.getenv("MISTRAL_MODEL", "mistral-small-latest")
 ATP_BASE_URL = "https://api.atptoken.ai/v1"
-ATP_MODEL = os.getenv("ATP_MODEL", "claude-haiku-4-5")
+ATP_MODEL = "gemini-4-carbon"
 RANDOM_STATE = 42
 MAX_SHAP_ROWS = 200
 MAX_SHAP_CELLS = 2_000_000

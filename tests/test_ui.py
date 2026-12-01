@@ -7,6 +7,19 @@ from state import Workspace
 APP_PATH = Path(__file__).resolve().parents[1] / "app.py"
 
 
+def test_project_dataset_loads_without_upload(tmp_path):
+    dataset_path = tmp_path / "dataset.csv"
+    pd.DataFrame({"x": range(20), "Machine failure": [0, 1] * 10}).to_csv(dataset_path, index=False)
+    with patch("ui.ml_page.PROJECT_DATASET", dataset_path), patch("ui.agent_page.get_api_key", return_value=None):
+        app = AppTest.from_file(APP_PATH).run(timeout=30)
+        assert not app.exception
+        workspace = app.session_state["workspace"]
+        assert not any(widget.key == "dataset_upload" for widget in app.file_uploader)
+        assert len(workspace.dataset) == 20
+        assert workspace.selection["target"] == "Machine failure"
+        assert workspace.dataset_name == "專案資料集：data/ai4i2020.csv"
+
+
 def test_missing_secrets_falls_back_to_environment():
     import os
     from config import get_api_key
@@ -20,31 +33,30 @@ def test_no_api_key_does_not_block_ml():
     with patch("ui.agent_page.get_api_key", return_value=None):
         app = AppTest.from_file(APP_PATH).run(timeout=30)
         assert not app.exception
-        assert len(app.tabs) == 2
-        assert any("機器學習功能可獨立使用" in info.value for info in app.info)
+        assert len(app.tabs) == 3
+        assert any(button.label == "輸出SHAP值" for button in app.tabs[1].button)
+        assert not app.tabs[1].text_area
+        assert not app.tabs[1].file_uploader
 
 
-def test_ui_training_survives_rerun_and_parameter_change():
+def test_task_one_only_shows_dataset_best_parameters_and_metrics():
     with patch("ui.agent_page.get_api_key", return_value=None):
         app = AppTest.from_file(APP_PATH)
         app.session_state["workspace"] = Workspace(
-            dataset=pd.DataFrame({"x": list(range(80)), "target": [0, 1] * 40}),
+            dataset=pd.DataFrame({"x": list(range(80)), "Machine failure": [0, 1] * 40,
+                                  "Product ID": ["P1", "P2"] * 40, "Type": ["L", "M"] * 40,
+                                  "UDI": list(range(80)),
+                                  **{col: [0] * 80 for col in ["TWF", "HDF", "PWF", "OSF", "RNF"]}}),
             dataset_id="fixture", dataset_name="fixture.csv",
         )
         app.run(timeout=30)
-        next(x for x in app.selectbox if x.label == "目標欄位").select("target").run()
-        next(x for x in app.selectbox if x.label == "演算法").select("LightGBM").run()
-        app.radio[0].set_value("手動調參").run()
-        next(x for x in app.number_input if x.label == "n_estimators").set_value(10).run()
-        next(x for x in app.button if x.label == "開始模型訓練").click().run(timeout=30)
+        assert not any(x.label == "目標欄位" for x in app.selectbox)
+        assert not app.multiselect
         assert not app.exception
-        result = app.session_state["workspace"].result
-        assert result.model_name == "LightGBM"
-        assert result.params["n_estimators"] == 10
-        next(x for x in app.selectbox if x.label == "演算法").select("XGBoost").run()
-        assert app.session_state["workspace"].result.run_id == result.run_id
-        assert len(app.metric) == 5
-        next(x for x in app.button if x.label == "計算 SHAP").click().run(timeout=30)
-        assert not app.exception
-        assert app.session_state["workspace"].result.explanation is not None
-        assert not app.error
+        assert len(app.tabs[0].dataframe) == 2
+        assert len(app.tabs[0].metric) == 5
+        assert not app.tabs[0].button
+        assert not app.tabs[0].selectbox
+        assert not app.tabs[0].slider
+        assert not app.tabs[0].radio
+        assert app.session_state["workspace"].selection["model_name"] == "LightGBM"

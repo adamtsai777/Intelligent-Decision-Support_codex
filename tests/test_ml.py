@@ -21,6 +21,15 @@ def dataset():
     return df
 
 
+def test_udi_excluded_even_without_ui_settings(dataset):
+    dataset["UDI"] = range(len(dataset))
+    result = train_model(dataset, "target", params={"n_estimators": 10}, categorical_cols=["UDI"])
+    assert "UDI" in result.drop_cols
+    assert "UDI" not in result.categorical_cols
+    assert "UDI" not in result.X_test.columns
+    assert not any("UDI" in name for name in result.pipeline.named_steps["preprocessor"].get_feature_names_out())
+
+
 @pytest.mark.parametrize("name", MODEL_PARAMS)
 def test_training_and_shap_for_all_models(dataset, name):
     original = dataset.copy(deep=True)

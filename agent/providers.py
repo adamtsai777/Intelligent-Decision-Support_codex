@@ -7,7 +7,7 @@ def list_atp_models(api_key):
         raise ValueError("請設定 ATP_API_KEY。")
     try:
         response = httpx.get(
-            f"{ATP_BASE_URL}/models", headers={"Authorization": f"Bearer {api_key}"},
+            f"{ATP_BASE_URL}/project/models", headers={"Authorization": f"Bearer {api_key}"},
             timeout=30, follow_redirects=False,
         )
     except httpx.RequestError:
@@ -27,9 +27,26 @@ def create_chat_model(provider, api_key, model_name=None):
     if not api_key:
         raise ValueError(f"請設定 {provider.upper()}_API_KEY。")
     if provider == "ATP":
-        from langchain_openai import ChatOpenAI
         if not model_name:
             raise ValueError("請先查詢 ATP 模型並選擇模型。")
+        if model_name.startswith("gemini-"):
+            try:
+                from langchain_google_genai import ChatGoogleGenerativeAI
+            except ModuleNotFoundError as error:
+                if error.name != "langchain_google_genai":
+                    raise
+                import sys
+                raise ValueError(
+                    f"目前執行環境 {sys.executable} 未載入 Gemini 套件。"
+                    "請停止舊的 Streamlit 程序，再從專案目錄執行 .\\start.ps1。"
+                ) from None
+            return ChatGoogleGenerativeAI(
+                model=model_name, api_key=api_key,
+                base_url=ATP_BASE_URL.removesuffix("/v1"),
+                vertexai=False, timeout=300, max_retries=1,
+                max_output_tokens=4096,
+            )
+        from langchain_openai import ChatOpenAI
         return ChatOpenAI(
             api_key=api_key, base_url=ATP_BASE_URL, model=model_name,
             use_responses_api=False, stream_usage=False,
